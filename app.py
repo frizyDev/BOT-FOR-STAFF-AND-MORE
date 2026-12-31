@@ -216,6 +216,246 @@ async def annulla(i: discord.Interaction, numero: int):
     if not ok: return await no(i, "Può annullarla chi l'ha data o un amministratore.")
     with db: db.execute("UPDATE sanz SET attiva=0 WHERE id=?", (numero,))
     await i.response.send_message(f"✅ #{numero} annullata nello storico.", ephemeral=True)
+ async def on_member_join(m):
+    ch = m.guild.get_channel(get(m.guild.id, "benvenuto") or 0)
+    if ch: await ch.send(f"👋 Benvenuto {m.mention} in **{m.guild.name}**! Ora siamo in {m.guild.member_count}.",
+                         allowed_mentions=discord.AllowedMentions(users=True))
+bot.event(on_member_join)
+
+@bot.tree.error
+async def errore(i, e):
+    text = (f"⏳ Riprova tra {e.retry_after:.0f} secondi." if isinstance(e, app_commands.CommandOnCooldown)
+            else "⛔ Non riuscito: controlla i permessi del bot.")
+    if not isinstance(e, app_commands.CommandOnCooldown): print(repr(e))
+    send = i.followup.send if i.response.is_done() else i.response.send_message
+    await send(text, ephemeral=True)
+
+def pausa(sec): return app_commands.checks.cooldown(1, sec, key=lambda i: (i.guild_id, i.user.id))
+Testo = app_commands.Range[str, 1, 1500]
+
+@bot.tree.command(name="configura-community", description="Canali per benvenuto e suggerimenti")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+async def conf_community(i: discord.Interaction, benvenuto: discord.TextChannel, suggerimenti: discord.TextChannel):
+    put(i.guild_id, "benvenuto", benvenuto.id); put(i.guild_id, "sugg", suggerimenti.id)
+    await i.response.send_message("✅ Salvato.", ephemeral=True)
+
+@bot.tree.command(description="Proponi un'idea alla community")
+@app_commands.guild_only()
+@pausa(60)
+async def suggerimento(i: discord.Interaction, idea: Testo):
+    ch = i.guild.get_channel(get(i.guild_id, "sugg") or 0)
+    if not ch: return await no(i, "Canale suggerimenti non configurato.")
+    await i.response.defer(ephemeral=True)
+    e = discord.Embed(title="💡 Suggerimento", description=idea, color=0xF1C40F)
+    e.set_author(name=i.user.display_name, icon_url=i.user.display_avatar.url)
+    msg = await ch.send(embed=e)
+    for r in "👍👎": await msg.add_reaction(r)
+    await i.followup.send("✅ Inviato.", ephemeral=True)
+
+@bot.tree.command(description="Crea un sondaggio")
+@app_commands.guild_only()
+@pausa(60)
+async def sondaggio(i: discord.Interaction, domanda: app_commands.Range[str, 1, 300],
+                    opzione1: app_commands.Range[str, 1, 55], opzione2: app_commands.Range[str, 1, 55],
+                    opzione3: app_commands.Range[str, 1, 55] = None, opzione4: app_commands.Range[str, 1, 55] = None,
+                    ore: app_commands.Range[int, 1, 168] = 24):
+    poll = discord.Poll(question=domanda, duration=dt.timedelta(hours=ore))
+    for o in (opzione1, opzione2, opzione3, opzione4):
+        if o: poll.add_answer(text=o)
+    await i.response.send_message(poll=poll)
+
+@bot.tree.command(description="Segnala un utente allo staff, in privato")
+@app_commands.guild_only()
+@pausa(120)
+async def segnala(i: discord.Interaction, utente: discord.Member, motivo: Motivo):
+    ch = i.guild.get_channel(get(i.guild_id, "log") or 0)
+    if not ch: return await no(i, "Canale log non configurato.")
+    await ch.send(f"🚨 {i.user.mention} segnala {utente.mention} in {i.channel.mention}: {motivo}")
+    await i.response.send_message("✅ Segnalazione inviata allo staff.", ephemeral=True)
+
+@bot.tree.command(description="Apri un ticket privato con lo staff")
+@app_commands.guild_only()
+@pausa(300)
+async def ticket(i: discord.Interaction, argomento: app_commands.Range[str, 1, 80]):
+    if not isinstance(i.channel, discord.TextChannel): return await no(i, "Usalo in un canale testuale.")
+    await i.response.defer(ephemeral=True)
+    t = await i.channel.create_thread(name=f"ticket-{i.user.name}"[:100],
+                                      type=discord.ChannelType.private_thread, invitable=False)
+    await t.add_user(i.user)
+    ping = " ".join(r.mention for r in staff_roles(i.guild))
+    await t.send(f"🎫 {i.user.mention}: {argomento}\n{ping}",
+                 allowed_mentions=discord.AllowedMentions(roles=True, users=True, everyone=False))
+    await i.followup.send(f"✅ Ticket aperto: {t.mention}", ephemeral=True)
+
+@bot.tree.command(name="chiudi-ticket", description="Chiudi il ticket in cui ti trovi")
+@app_commands.guild_only()
+async def chiudi(i: discord.Interaction):
+    t = i.channel
+    if not (isinstance(t, discord.Thread) and t.owner_id == bot.user.id and t.name.startswith("ticket-")):
+        return await no(i, "Questo non è un ticket.")
+    if not (top_staff(i.user) or i.user.id == i.guild.owner_id): return await no(i, "Solo lo staff.")
+    await i.response.send_message("🔒 Ticket chiuso.")
+    await t.edit(archived=True, locked=True)
+
+@bot.tree.command(description="Pubblica un annuncio (solo staff)")
+@app_commands.guild_only()
+async def annuncio(i: discord.Interaction, canale: discord.TextChannel, titolo: app_commands.Range[str, 1, 200], testo: Testo):
+    p = canale.permissions_for(i.user)
+    if not (top_staff(i.user) and p.view_channel and p.send_messages):
+        return await no(i, "Serve essere staff e poter scrivere in quel canale.")
+    await canale.send(embed=discord.Embed(title="📢 " + titolo, description=testo, color=0x3498DB))
+    await i.response.send_message("✅ Pubblicato.", ephemeral=True)
+
+@bot.tree.command(description="Informazioni su un utente")
+@app_commands.guild_only()
+async def userinfo(i: discord.Interaction, utente: discord.Member = None):
+    u = utente or i.user
+    e = discord.Embed(title=u.display_name, description=(
+        f"Account creato: {discord.utils.format_dt(u.created_at, 'D')}\n"
+        f"Nel server dal: {discord.utils.format_dt(u.joined_at, 'D')}\n"
+        f"Ruolo più alto: {u.top_role.mention}"))
+    e.set_thumbnail(url=u.display_avatar.url)
+    await i.response.send_message(embed=e)
+
+@bot.tree.command(description="Informazioni sul server")
+@app_commands.guild_only()
+async def serverinfo(i: discord.Interaction):
+    g = i.guild
+    await i.response.send_message(embed=discord.Embed(title=g.name, description=(
+        f"Membri: {g.member_count}\nRuoli: {len(g.roles) - 1}\nCanali: {len(g.channels)}\n"
+        f"Creato: {discord.utils.format_dt(g.created_at, 'D')}")))
+
+@bot.tree.command(description="Lancia un dado")
+async def dado(i: discord.Interaction, facce: app_commands.Range[int, 2, 1000] = 6):
+    await i.response.send_message(f"🎲 {random.randint(1, facce)} (su {facce})")
+
+async def mod(i, perm):
+    """Staff con il relativo permesso Discord nel canale."""
+    staff = top_staff(i.user) or i.user.id == i.guild.owner_id
+    if staff and getattr(i.channel.permissions_for(i.user), perm): return True
+    await no(i, "Serve essere staff con il permesso Discord adatto.")
+
+async def traccia(i, testo):
+    ch = i.guild.get_channel(get(i.guild_id, "log") or 0)
+    if ch: await ch.send(f"🔧 {i.user.mention}: {testo}")
+
+def cmd(nome, desc):
+    def wrap(f):
+        return bot.tree.command(name=nome, description=desc)(app_commands.guild_only()(f))
+    return wrap
+
+async def say(i, text, **kw): await i.response.send_message(text, **kw)
+
+@cmd("pulisci", "Cancella gli ultimi messaggi")
+async def pulisci(i: discord.Interaction, quanti: app_commands.Range[int, 1, 100]):
+    if not await mod(i, "manage_messages"): return
+    await i.response.defer(ephemeral=True)
+    n = len(await i.channel.purge(limit=quanti))
+    await i.followup.send(f"🧹 Cancellati {n} messaggi.", ephemeral=True)
+    await traccia(i, f"cancellati {n} messaggi in {i.channel.mention}")
+
+@cmd("slowmode", "Imposta la modalità lenta (0 la toglie)")
+async def slowmode(i: discord.Interaction, secondi: app_commands.Range[int, 0, 21600]):
+    if not await mod(i, "manage_channels"): return
+    await i.channel.edit(slowmode_delay=secondi)
+    await say(i, f"🐢 Slowmode: {secondi}s")
+
+async def scrittura(i, valore, testo):
+    if not await mod(i, "manage_channels"): return
+    ow = i.channel.overwrites_for(i.guild.default_role)
+    ow.send_messages = valore
+    await i.channel.set_permissions(i.guild.default_role, overwrite=ow)
+    await say(i, testo); await traccia(i, f"{testo} {i.channel.mention}")
+
+@cmd("blocca", "Blocca il canale")
+async def blocca(i: discord.Interaction): await scrittura(i, False, "🔒 Canale bloccato.")
+
+@cmd("sblocca", "Sblocca il canale")
+async def sblocca(i: discord.Interaction): await scrittura(i, None, "🔓 Canale sbloccato.")
+
+@cmd("rimuovi-timeout", "Togli il timeout a un utente")
+async def untimeout(i: discord.Interaction, utente: discord.Member):
+    if not await mod(i, "moderate_members") or not await check(i, utente): return
+    await utente.timeout(None)
+    await say(i, "✅ Timeout rimosso.", ephemeral=True); await traccia(i, f"timeout rimosso a {utente.mention}")
+
+@cmd("sban", "Togli il ban a un utente (usa il suo ID)")
+async def sban(i: discord.Interaction, utente: discord.User):
+    if not await mod(i, "ban_members"): return
+    await i.guild.unban(utente)
+    await say(i, "✅ Ban rimosso.", ephemeral=True); await traccia(i, f"ban rimosso a {utente.mention}")
+
+@cmd("classifica-staff", "Sanzioni date da ogni membro dello staff")
+async def classifica(i: discord.Interaction):
+    if not (top_staff(i.user) or i.user.id == i.guild.owner_id): return await no(i, "Solo staff.")
+    rows = db.execute("SELECT mod,COUNT(*) FROM sanz WHERE guild=? AND attiva=1 GROUP BY mod "
+                      "ORDER BY 2 DESC LIMIT 10", (i.guild_id,)).fetchall()
+    await say(i, "\n".join(f"<@{m}>: {n}" for m, n in rows) or "Nessuna sanzione.", ephemeral=True)
+
+@cmd("ping", "Latenza del bot")
+async def ping(i: discord.Interaction): await say(i, f"🏓 {bot.latency * 1000:.0f} ms")
+
+@cmd("avatar", "Mostra l'avatar")
+async def avatar(i: discord.Interaction, utente: discord.User = None):
+    await say(i, (utente or i.user).display_avatar.url)
+
+@cmd("banner", "Mostra il banner del profilo")
+async def banner(i: discord.Interaction, utente: discord.User = None):
+    u = await bot.fetch_user((utente or i.user).id)
+    await say(i, u.banner.url if u.banner else "Nessun banner.")
+
+@cmd("ruoloinfo", "Informazioni su un ruolo")
+async def ruoloinfo(i: discord.Interaction, ruolo: discord.Role):
+    nomi = ", ".join(m.mention for m in ruolo.members[:40]) or "nessuno"
+    await say(i, f"{ruolo.mention}: {len(ruolo.members)} membri, colore {ruolo.color}\n{nomi}"[:2000])
+
+@cmd("promemoria", "Ti ricordo qualcosa più tardi (si perde se il bot si riavvia)")
+async def promemoria(i: discord.Interaction, minuti: app_commands.Range[int, 1, 1440],
+                     testo: app_commands.Range[str, 1, 300]):
+    await say(i, f"⏰ Ok, tra {minuti} minuti.", ephemeral=True)
+    await asyncio.sleep(minuti * 60)
+    try: await i.user.send(f"⏰ Promemoria: {testo}")
+    except discord.HTTPException: pass
+
+@cmd("estrai", "Estrai un vincitore tra chi ha un ruolo (solo staff)")
+async def estrai(i: discord.Interaction, ruolo: discord.Role, premio: app_commands.Range[str, 1, 200]):
+    if not (top_staff(i.user) or i.user.id == i.guild.owner_id): return await no(i, "Solo staff.")
+    persone = [m for m in ruolo.members if not m.bot]
+    if not persone: return await no(i, "Nessuno ha quel ruolo.")
+    v = random.choice(persone)
+    await say(i, f"🎉 {v.mention} vince: {premio}", allowed_mentions=discord.AllowedMentions(users=[v]))
+
+@cmd("moneta", "Testa o croce")
+async def moneta(i: discord.Interaction): await say(i, random.choice(["🪙 Testa", "🪙 Croce"]))
+
+@cmd("palla8", "Fai una domanda alla palla magica")
+async def palla8(i: discord.Interaction, domanda: app_commands.Range[str, 1, 300]):
+    r = random.choice(["Sì", "No", "Forse", "Senza dubbio", "Non contarci", "Richiedimelo più tardi"])
+    await say(i, f"❓ {domanda}\n🎱 {r}")
+
+@cmd("scegli", "Scelgo tra opzioni separate da virgola")
+async def scegli(i: discord.Interaction, opzioni: app_commands.Range[str, 1, 500]):
+    voci = [x.strip() for x in opzioni.split(",") if x.strip()]
+    await say(i, f"👉 {random.choice(voci)}" if voci else "Scrivi almeno un'opzione.")
+
+@cmd("morra", "Sasso, carta, forbici contro il bot")
+@app_commands.choices(mossa=opts("sasso", "carta", "forbici"))
+async def morra(i: discord.Interaction, mossa: app_commands.Choice[str]):
+    m = ["sasso", "carta", "forbici"]
+    mio = random.choice(m)
+    esito = ["Pareggio", "Hai vinto", "Hai perso"][(m.index(mossa.value) - m.index(mio)) % 3]
+    await say(i, f"Tu: {mossa.value} · Io: {mio} → {esito}!")
+
+@cmd("abbraccia", "Abbraccia qualcuno")
+async def abbraccia(i: discord.Interaction, utente: discord.Member):
+    await say(i, f"🤗 {i.user.mention} abbraccia {utente.mention}!")
+
+@cmd("aiuto", "Elenco di tutti i comandi")
+async def aiuto(i: discord.Interaction):
+    testo = "\n".join(f"**/{c.name}**: {c.description}" for c in bot.tree.get_commands())
+    await say(i, testo[:2000], ephemeral=True)
+
 #include "DiscordLocalPlayerSubsystem.h"
 
 void UpdatePresence(UDiscordClient* Client)
