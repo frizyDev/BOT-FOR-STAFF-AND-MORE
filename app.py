@@ -458,35 +458,38 @@ async def aiuto(i: discord.Interaction):
 
 #include "DiscordLocalPlayerSubsystem.h"
 
-void UpdatePresence(UDiscordClient* Client)
-{
-    UDiscordActivity* Activity = NewObject<UDiscordActivity>();
-    Activity->Init();
-    Activity->SetType(EDiscordActivityTypes::Watching);
-    Activity->SetDetails(TEXT("implode"));
-    Activity->SetState(TEXT("senza stato mentale"));
+import time
 
-    UDiscordActivityAssets* Assets = NewObject<UDiscordActivityAssets>();
-    Assets->Init();
-    Assets->SetLargeImage(TEXT("https://i.pinimg.com/736x/2c/cb/aa/2ccbaa09becf9a3560e9d47fecf8e83d.jpg"));
-    Assets->SetLargeText(TEXT("marine"));
-    Assets->SetSmallImage(TEXT("https://i.pinimg.com/736x/96/31/a1/9631a1705608453df636794cd70b5f72.jpg"));
-    Assets->SetSmallText(TEXT("Level 999"));
-    Activity->SetAssets(Assets);
+from pypresence import ActivityType, Presence
 
-    UDiscordActivityButton* Button1 = NewObject<UDiscordActivityButton>();
-    Button1->Init();
-    Button1->SetLabel(TEXT("entra nel server"));
-    Button1->SetUrl(TEXT("https://discord.gg/Ew4Q9Yw5J4"));
-    Activity->AddButton(Button1);
+CLIENT_ID = "INSERISCI_APPLICATION_ID"   # dal Discord Developer Portal
 
-    Client->UpdateRichPresence(Activity,
-        FDiscordClientUpdateRichPresenceCallback::CreateLambda([](UDiscordClientResult* Result) {
-            if (!Result->Successful()) {
-                UE_LOG(LogTemp, Error, TEXT("Failed to update Rich Presence"));
-            }
-        }));
-}
+
+def main():
+    rpc = Presence(CLIENT_ID)
+    try:
+        rpc.connect()                    # Discord desktop deve essere aperto
+        rpc.update(
+            activity_type=ActivityType.WATCHING,
+            details="implode",
+            state="senza stato mentale",
+            large_image="https://i.pinimg.com/736x/2c/cb/aa/2ccbaa09becf9a3560e9d47fecf8e83d.jpg",
+            large_text="marine",
+            small_image="https://i.pinimg.com/736x/96/31/a1/9631a1705608453df636794cd70b5f72.jpg",
+            small_text="Level 999",
+            buttons=[{"label": "entra nel server", "url": "https://discord.gg/Ew4Q9Yw5J4"}],
+        )
+    except Exception as e:
+        print("Impossibile aggiornare la Rich Presence:", e)
+        return
+
+    print("Rich Presence attiva. Premi Ctrl+C per chiudere.")
+    try:
+        while True:
+            time.sleep(15)
+    except KeyboardInterrupt:
+        rpc.clear()
+        rpc.close()
 
 if __name__ == "__main__":
     bot.run(os.environ["DISCORD_TOKEN"])
