@@ -216,6 +216,37 @@ async def annulla(i: discord.Interaction, numero: int):
     if not ok: return await no(i, "Può annullarla chi l'ha data o un amministratore.")
     with db: db.execute("UPDATE sanz SET attiva=0 WHERE id=?", (numero,))
     await i.response.send_message(f"✅ #{numero} annullata nello storico.", ephemeral=True)
+#include "DiscordLocalPlayerSubsystem.h"
+
+void UpdatePresence(UDiscordClient* Client)
+{
+    UDiscordActivity* Activity = NewObject<UDiscordActivity>();
+    Activity->Init();
+    Activity->SetType(EDiscordActivityTypes::Watching);
+    Activity->SetDetails(TEXT("implode"));
+    Activity->SetState(TEXT("senza stato mentale"));
+
+    UDiscordActivityAssets* Assets = NewObject<UDiscordActivityAssets>();
+    Assets->Init();
+    Assets->SetLargeImage(TEXT("https://i.pinimg.com/736x/2c/cb/aa/2ccbaa09becf9a3560e9d47fecf8e83d.jpg"));
+    Assets->SetLargeText(TEXT("marine"));
+    Assets->SetSmallImage(TEXT("https://i.pinimg.com/736x/96/31/a1/9631a1705608453df636794cd70b5f72.jpg"));
+    Assets->SetSmallText(TEXT("Level 999"));
+    Activity->SetAssets(Assets);
+
+    UDiscordActivityButton* Button1 = NewObject<UDiscordActivityButton>();
+    Button1->Init();
+    Button1->SetLabel(TEXT("entra nel server"));
+    Button1->SetUrl(TEXT("https://discord.gg/Ew4Q9Yw5J4"));
+    Activity->AddButton(Button1);
+
+    Client->UpdateRichPresence(Activity,
+        FDiscordClientUpdateRichPresenceCallback::CreateLambda([](UDiscordClientResult* Result) {
+            if (!Result->Successful()) {
+                UE_LOG(LogTemp, Error, TEXT("Failed to update Rich Presence"));
+            }
+        }));
+}
 
 if __name__ == "__main__":
     bot.run(os.environ["DISCORD_TOKEN"])
